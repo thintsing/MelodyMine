@@ -52,6 +52,7 @@ from config import (
 from melodymine_common import (
     DEFAULT_OUTPUT,
     detect_proxy,
+    enable_utf8_stdio,
     ensure_deps,
     find_ffmpeg,
     make_subprocess_env,
@@ -100,10 +101,13 @@ def load_tracks_json(json_path):
 
 
 def download_track(artist, title, output_dir, fmt="mp3", bitrate="320K",
-                   proxy=None, cookies_from_browser=None, python_exe=None, ffmpeg_exe=None):
+                   proxy=None, cookies_from_browser=None, python_exe=None, ffmpeg_exe=None,
+                   search_query=None):
     """Download a single track via yt-dlp YouTube search.
 
-    Returns the path to the downloaded file, or None on failure.
+    ``search_query`` overrides the default ``ytsearch1:artist - title`` (used
+    when the caller already resolved a specific video). Returns the path to
+    the downloaded file, or None on failure.
     """
     if not python_exe:
         python_exe, _, _ = ensure_deps()
@@ -117,7 +121,7 @@ def download_track(artist, title, output_dir, fmt="mp3", bitrate="320K",
         print("  [!] ffmpeg not found.")
         return None
 
-    query = f"ytsearch1:{artist} - {title}"
+    query = search_query or f"ytsearch1:{artist} - {title}"
 
     cmd = [
         python_exe, "-m", "yt_dlp",
@@ -130,6 +134,7 @@ def download_track(artist, title, output_dir, fmt="mp3", bitrate="320K",
         "-o", str(output_dir / "%(title)s.%(ext)s"),
         "--no-warnings",
         "--newline",
+        "--print", "after_move:filepath",
     ]
 
     if proxy:
@@ -143,21 +148,18 @@ def download_track(artist, title, output_dir, fmt="mp3", bitrate="320K",
 
     env = make_subprocess_env()
 
-    # Snapshot files before download
-    before = set(output_dir.glob("*.mp3")) | set(output_dir.glob("*.flac")) | \
-             set(output_dir.glob("*.m4a")) | set(output_dir.glob("*.opus"))
-
-    rc = run_streaming(cmd, env=env)
+    # Identify our own output via yt-dlp's printed final path: a directory
+    # diff would pick up files created by other concurrent workers.
+    captured = []
+    rc = run_streaming(cmd, env=env, lines_capture=captured)
     if rc != 0:
         return None
 
-    # Find the new file
-    after = set(output_dir.glob("*.mp3")) | set(output_dir.glob("*.flac")) | \
-            set(output_dir.glob("*.m4a")) | set(output_dir.glob("*.opus"))
-    new_files = after - before
-
-    if new_files:
-        return list(new_files)[0]
+    audio_exts = {".mp3", ".flac", ".m4a", ".opus", ".wav", ".ogg", ".vorbis"}
+    for line in reversed(captured):
+        p = Path(line.strip())
+        if p.suffix.lower() in audio_exts and p.exists():
+            return p
     return None
 
 
@@ -213,6 +215,7 @@ def upload_to_plex(local_dir, plex_host=PLEX_HOST, plex_port=PLEX_PORT,
 
 
 def main():
+    enable_utf8_stdio()
     parser = argparse.ArgumentParser(
         description="Download Spotify playlist tracks from a JSON file",
         formatter_class=argparse.RawDescriptionHelpFormatter,
