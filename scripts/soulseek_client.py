@@ -211,7 +211,7 @@ class _SoulseekSession:
                     conn._reader = reader
                     conn._writer = writer
                     await conn.set_state(ConnectionState.CONNECTED)
-                except (Exception, _asyncio.TimeoutError) as exc:
+                except Exception as exc:
                     await conn.disconnect(CloseReason.CONNECT_FAILED)
                     raise ConnFailed(f"{conn.hostname}:{conn.port} : failed to connect") from exc
             self.client.network.connect_server = _proxied_connect_server
