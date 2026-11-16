@@ -95,6 +95,43 @@ DEP_COMPAT = {
 }
 
 
+def retry_with_backoff(max_retries=3, base_delay=1.0, max_delay=8.0, exceptions=(Exception,)):
+    """Decorator for exponential backoff retry logic.
+
+    Args:
+        max_retries: Maximum number of retry attempts
+        base_delay: Initial delay in seconds
+        max_delay: Maximum delay in seconds
+        exceptions: Tuple of exception types to catch and retry on
+
+    Returns:
+        Decorated function with retry logic
+    """
+    def decorator(func):
+        def wrapper(*args, **kwargs):
+            delay = base_delay
+            last_exception = None
+
+            for attempt in range(max_retries + 1):
+                try:
+                    return func(*args, **kwargs)
+                except exceptions as e:
+                    last_exception = e
+                    if attempt == max_retries:
+                        raise
+
+                    sleep_time = min(delay, max_delay)
+                    print(f"  [RETRY] {func.__name__} failed "
+                          f"(attempt {attempt + 1}/{max_retries + 1}): {e}")
+                    print(f"          Retrying in {sleep_time:.1f}s...")
+                    time.sleep(sleep_time)
+                    delay *= 2
+
+            raise last_exception
+        return wrapper
+    return decorator
+
+
 def check_version_compat(module_name, installed_version):
     """Check an installed version against the compatibility matrix.
 

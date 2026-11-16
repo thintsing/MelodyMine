@@ -1,12 +1,8 @@
 #!/usr/bin/env python3
-"""Regression tests for spotify_batch_dl.download_track output identification.
-
-Concurrent workers share one output directory; the old before/after directory
-diff let a worker tag a file downloaded by another worker. The fix reads the
-final path yt-dlp prints via --print after_move:filepath.
-"""
+"""Tests for spotify_batch_dl: download guard, match pickers, tag writer."""
 
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -17,6 +13,7 @@ _SCRIPTS = os.path.join(os.path.dirname(__file__), "..", "scripts")
 sys.path.insert(0, os.path.abspath(_SCRIPTS))
 
 import spotify_batch_dl as sb  # noqa: E402
+from melodymine_common import find_ffmpeg  # noqa: E402
 
 
 class TestDownloadTrackOwnFile(unittest.TestCase):
@@ -54,6 +51,72 @@ class TestDownloadTrackOwnFile(unittest.TestCase):
             with mock.patch.object(sb, "run_streaming", side_effect=fake_stream):
                 got = sb.download_track("A", "T", out, python_exe="py", ffmpeg_exe="ff")
             self.assertIsNone(got)
+
+
+class TestMatchPickers(unittest.TestCase):
+    def test_kuwo_requires_artist_match(self):
+        results = [
+            {"title": "Gossip", "artist": "Someone Else", "music_id": "1", "duration": 200},
+            {"title": "Gossip", "artist": "Limage", "music_id": "2", "duration": 200},
+        ]
+        got = sb.pick_kuwo_result(results, "Limage", "Gossip")
+        self.assertEqual(got["music_id"], "2")
+
+    def test_kuwo_rejects_wrong_artist(self):
+        results = [{"title": "Hello", "artist": "Adele", "music_id": "1", "duration": 200}]
+        self.assertIsNone(sb.pick_kuwo_result(results, "colby!", "Hello"))
+
+    def test_kuwo_rejects_distant_title(self):
+        results = [{"title": "Completely Different", "artist": "Lady Gaga",
+                    "music_id": "1", "duration": 200}]
+        self.assertIsNone(sb.pick_kuwo_result(results, "Lady Gaga", "Bad Romance"))
+
+    def test_youtube_rejects_junk_with_artist_in_channel(self):
+        junk = [{"id": "x", "title": "What do all those terms mean?",
+                 "channel": "Naya Care"}]
+        self.assertIsNone(sb.pick_youtube_candidate(junk, "Naya", "Every Step Was Meant"))
+
+    def test_youtube_picks_close_title(self):
+        cands = [
+            {"id": "junk", "title": "Naxal - South Indian Action Movie", "channel": "Films"},
+            {"id": "good", "title": "Naya - Every Step Was Meant (Official Audio)",
+             "channel": "Naya"},
+        ]
+        best = sb.pick_youtube_candidate(cands, "Naya", "Every Step Was Meant")
+        self.assertEqual(best["id"], "good")
+
+
+def _make_audio(ffmpeg, dest):
+    subprocess.run([ffmpeg, "-y", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "sine=frequency=440:duration=0.4",
+                    str(dest)], check=True, capture_output=True)
+    return dest
+
+
+class TestTagWriter(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ffmpeg = find_ffmpeg()
+        if not cls.ffmpeg:
+            raise unittest.SkipTest("ffmpeg unavailable")
+
+    def test_writes_id3_on_mp3(self):
+        from mutagen import File
+        with tempfile.TemporaryDirectory() as td:
+            f = _make_audio(self.ffmpeg, Path(td) / "t.mp3")
+            self.assertTrue(sb.write_tags(f, "Artist A", "Title T", "Album X", 7))
+            tags = File(f).tags
+            self.assertEqual(str(tags.get("TALB")), "Album X")
+            self.assertEqual(str(tags.get("TRCK")), "7")
+
+    def test_writes_vorbis_on_flac(self):
+        from mutagen import File
+        with tempfile.TemporaryDirectory() as td:
+            f = _make_audio(self.ffmpeg, Path(td) / "t.flac")
+            self.assertTrue(sb.write_tags(f, "Artist A", "Title T", "Album X", 9))
+            audio = File(f)
+            self.assertEqual(audio["album"], ["Album X"])
+            self.assertEqual(audio["tracknumber"], ["9"])
 
 
 if __name__ == "__main__":

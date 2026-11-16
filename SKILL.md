@@ -59,6 +59,18 @@ python scripts/music_helper.py lyrics-sync "/path/to/music" --dry-run
 python scripts/music_helper.py lyrics-sync "/path/to/music" --overwrite --json
 ```
 
+## Spotify Playlist JSON (blocked-API workflow)
+
+Spotify APIs are unreachable from mainland China. Export the track list via a browser and feed it to the batch downloader:
+
+```bash
+python scripts/spotify_batch_dl.py playlist.json             # lossless-first (Kuwo FLAC → YouTube MP3 → Soulseek)
+python scripts/spotify_batch_dl.py playlist.json --quality mp3 --lyrics --upload-plex
+python scripts/plex_dups.py playlist.json --delete            # remove the same songs duplicated elsewhere in the library
+```
+
+Scraping checklist: the playlist page renders only ~30 rows until scrolled; the embed page carries `__NEXT_DATA__` but caps at 100 tracks; rows under the 推荐/Recommended heading are not playlist members; `get_access_token`/Web API return 403 through proxies, so scrape the DOM instead.
+
 Read `references/usage.md` only when the user needs advanced spotDL options. Read `references/config.md` only when editing or explaining spotDL configuration.
 
 ## Download Workflow

@@ -154,28 +154,54 @@ cat > playlist.json <<'EOF'
   "name": "My Playlist",
   "tracks": [
     {"artist": "Artist Name", "title": "Song Title"},
-    {"artist": "Another Artist", "title": "Another Song"}
+    {"artist": "Another Artist", "title": "Another Song", "duration": 211}
   ]
 }
 EOF
 
-# 2. Download all tracks (auto-detects proxy, writes ID3 tags)
+# 2. Download all tracks — lossless-first by default
+#    (Kuwo FLAC → YouTube MP3 fallback → optional Soulseek)
 python scripts/spotify_batch_dl.py playlist.json
 
-# 3. Download with concurrent threads (faster for large playlists)
-python scripts/spotify_batch_dl.py playlist.json --concurrent 4
+# 3. Force plain MP3 320K via YouTube
+python scripts/spotify_batch_dl.py playlist.json --quality mp3
 
-# 4. Download and upload to Plex in one step (requires env vars, see below)
-python scripts/spotify_batch_dl.py playlist.json --upload-plex
+# 4. Add synced lyrics + upload to Plex in one step (env vars, see below)
+python scripts/spotify_batch_dl.py playlist.json --lyrics --upload-plex
 
-# 5. Specify format and output directory
-python scripts/spotify_batch_dl.py playlist.json --format flac --output "D:\Music\Playlist"
+# 5. Custom concurrency and output directory
+python scripts/spotify_batch_dl.py playlist.json --concurrent 6 --output "D:\Music\Playlist"
 
 # Single tracks work directly via Kuwo/Kugou:
 python scripts/music_helper.py download "A2O LITE NEON" --platform kuwo
 ```
 
-**Plex integration:** Single tracks go to the configured Plex directory root; playlists create a subfolder `<playlist-name>/` with all tracks tagged with the same album name so Plex groups them correctly.
+**Download behavior:**
+- **Lossless-first**: Kuwo FLAC validated by magic bytes + duration; MP3 previews are rejected, never upcast
+- **Confident fallback**: YouTube results are scored by title similarity — a track is reported failed rather than saved from a wrong video; `duration` in the JSON enables a post-download length check
+- **Resumable**: reruns skip tracks whose `artist - title` file already exists
+- **Soulseek**: used as the last resort when `SLSK_USERNAME`/`SLSK_PASSWORD` are set (`--no-soulseek` to disable)
+- A `_report.json` is written **next to** (not inside) the album folder
+
+**Plex integration:** Playlists create a subfolder `<playlist-name>/` with all tracks tagged with the same album name so Plex groups them as one album. `--upload-plex` syncs file-by-file with size comparison, so an interrupted upload resumes on the next run.
+
+**Duplicate cleanup** — after a playlist is in place, remove the same songs scattered elsewhere in the library:
+
+```bash
+# Report only (default): shows DELETE vs KEEP (album-context)
+python scripts/plex_dups.py playlist.json
+
+# Delete loose duplicates; album-like folders (numbered tracks) are always kept
+python scripts/plex_dups.py playlist.json --delete
+python scripts/plex_dups.py playlist.json --delete --include-album-context  # nuclear
+```
+
+**Spotify scraping checklist** (when exporting the JSON from a browser):
+
+1. The main playlist page renders only ~30 rows initially — scroll to the bottom to load the rest
+2. `open.spotify.com/embed/playlist/...` carries track data in `__NEXT_DATA__`, but caps at **100 tracks**
+3. `get_access_token` / Web API return 403 through most proxies — DOM scraping is the reliable path
+4. Rows below the 「推荐 / Recommended」 heading are **not** part of the playlist — exclude them
 
 **Plex configuration:** Set environment variables before using `--upload-plex`:
 
