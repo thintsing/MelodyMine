@@ -73,6 +73,10 @@ Scraping checklist: the playlist page renders only ~30 rows until scrolled; the 
 
 Read `references/usage.md` only when the user needs advanced spotDL options. Read `references/config.md` only when editing or explaining spotDL configuration.
 
+## MCP Server (optional)
+
+`scripts/mcp_server.py` exposes the CLIs as MCP tools (`search`, `download`, `playlist_download`, `plex_duplicates`, `lyrics_sync`) over stdio. Requires `pip install mcp`; compatible with mcp v1 and v2.
+
 ## Download Workflow
 
 1. Extract the song, artist, album, playlist, URL, requested format, output path, proxy, and search-result index from the user request.

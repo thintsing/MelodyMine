@@ -560,6 +560,9 @@ def find_ffmpeg(python=None):
 # Default packages required for full functionality
 MELODYMINE_PACKAGES = ["yt-dlp", "requests", "pysocks", "imageio-ffmpeg"]
 
+# Distribution name → importable module name, where they differ
+_PKG_MODULE_ALIASES = {"pysocks": "socks"}
+
 
 def ensure_deps(packages=None):
     """Ensure all dependencies are available.
@@ -582,6 +585,7 @@ def ensure_deps(packages=None):
     # Check and install required packages
     for pkg in packages:
         module_name = pkg.replace("-", "_")
+        module_name = _PKG_MODULE_ALIASES.get(module_name, module_name)
         if not check_module(py, module_name):
             print(f"  Auto-installing: {pkg}")
             pip_install(py, [pkg])

@@ -218,6 +218,28 @@ export MELODYMINE_PLEX_KEY="~/.ssh/id_rsa"
 
 Or use CLI arguments: `--plex-host`, `--plex-port`, `--plex-dir`.
 
+### MCP Server (optional)
+
+Expose MelodyMine as MCP tools so agents (Qoder / Claude Desktop) can call search, download, playlist and dedup directly:
+
+```bash
+pip install mcp
+python scripts/mcp_server.py        # stdio transport
+```
+
+Tools: `search`, `download`, `playlist_download`, `plex_duplicates`, `lyrics_sync` — thin wrappers over the CLIs, returning `{ok, returncode, stdout, stderr_tail}`. Supports both mcp v1 (`FastMCP`) and v2 (`MCPServer`). Example client config:
+
+```json
+{
+  "mcpServers": {
+    "melodymine": {
+      "command": "python",
+      "args": ["path/to/MelodyMine/scripts/mcp_server.py"]
+    }
+  }
+}
+```
+
 ### Dry Run & JSON
 
 ```bash
