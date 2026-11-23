@@ -25,6 +25,12 @@ For later requests, use `check` only when dependency health is uncertain:
 python scripts/music_helper.py check
 ```
 
+When a download fails and the cause is unclear, run the doctor — it reports dependencies, ffmpeg, proxy, catalogue reachability, Plex access and Soulseek credentials in one shot:
+
+```bash
+python scripts/doctor.py
+```
+
 ## Choose The Command
 
 Use `scripts/music_helper.py` for normal search and download:

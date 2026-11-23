@@ -435,15 +435,22 @@ def _finalize_download_result(result, output):
         return result
 
     verify = verify_audio_file(filepath, python=sys.executable)
-    if verify.get("ok"):
-        result["file"] = verify.get("path", filepath)
-        result["size_mb"] = verify.get("size_mb")
-        result["duration"] = verify.get("duration_str")
-        result["codec"] = verify.get("codec")
-        if verify.get("duration_str"):
-            print(f"  Verified: {verify['size_mb']} MB, {verify['duration_str']}")
-    elif verify.get("error"):
-        print(f"  [!] Integrity check: {verify['error']}")
+    if not verify.get("ok"):
+        try:
+            os.remove(filepath)
+        except OSError:
+            pass
+        result["ok"] = False
+        result["error"] = f"Integrity check failed: {verify.get('error')}"
+        print(f"  [!] Integrity check failed: {verify.get('error')} — file removed")
+        return result
+
+    result["file"] = verify.get("path", filepath)
+    result["size_mb"] = verify.get("size_mb")
+    result["duration"] = verify.get("duration_str")
+    result["codec"] = verify.get("codec")
+    if verify.get("duration_str"):
+        print(f"  Verified: {verify['size_mb']} MB, {verify['duration_str']}")
 
     return result
 
@@ -1520,11 +1527,17 @@ def _preview_clip_error(py, path, expected_secs):
     if not expected_secs:
         return None
     actual, _codec = probe_audio(path, py)
-    if actual is None or actual >= expected_secs * 0.5:
+    if actual is None:
         return None
-    print(f"  [!] Source returned a {actual:.0f}s clip, not the full "
-          f"{int(expected_secs) // 60}:{int(expected_secs) % 60:02d} track (VIP/preview-only).")
-    return f"Source returned a preview clip ({actual:.0f}s of {int(expected_secs)}s)"
+    if actual < expected_secs * 0.5:
+        print(f"  [!] Source returned a {actual:.0f}s clip, not the full "
+              f"{int(expected_secs) // 60}:{int(expected_secs) % 60:02d} track (VIP/preview-only).")
+        return f"Source returned a preview clip ({actual:.0f}s of {int(expected_secs)}s)"
+    if actual > expected_secs * 2.5:
+        print(f"  [!] Source returned a {actual:.0f}s file for a "
+              f"{int(expected_secs) // 60}:{int(expected_secs) % 60:02d} track (wrong match).")
+        return f"Source returned a wrong-length file ({actual:.0f}s for {int(expected_secs)}s)"
+    return None
 
 
 def _kuwo_quality_for_fmt(fmt):
@@ -1684,7 +1697,12 @@ def _download_and_tag(platform, engine, query, output, fmt, bitrate, py,
     if clip_error:
         return _reject(clip_error)
 
-    raw_ext = _sniff_audio_ext(raw_path) or "mp3"
+    raw_ext = _sniff_audio_ext(raw_path)
+    if not raw_ext:
+        # The CDN answered with something that is not a recognisable audio
+        # container — typically a DRM/encrypted stream. Saving it under a
+        # .mp3 name would poison the library; fail over instead.
+        return _reject("Unrecognized audio container (likely encrypted/DRM stream)")
     debug_log(f"{platform} container sniffed as {raw_ext}")
 
     actual_fmt = raw_ext if fmt == "auto" else fmt

@@ -53,6 +53,7 @@ from config import (
     PLEX_KEY,
     PLEX_PORT,
     PLEX_USER,
+    fix_msys_path,
 )
 from melodymine_common import (
     DEFAULT_OUTPUT,
@@ -573,6 +574,9 @@ def main():
                         help="Skip the Soulseek fallback (needs SLSK_USERNAME/PASSWORD)")
     parser.add_argument("--upload-plex", action="store_true",
                         help="Upload to Plex server after download")
+    parser.add_argument("--skip-in-plex", action="store_true",
+                        help="Skip tracks already present in the Plex library "
+                             "(lossless mode only skips when a FLAC exists)")
     parser.add_argument("--plex-host", default=PLEX_HOST, help="Plex server host")
     parser.add_argument("--plex-port", type=int, default=PLEX_PORT, help="Plex server SSH port")
     parser.add_argument("--plex-dir", default=PLEX_DIR,
@@ -584,6 +588,7 @@ def main():
     parser.add_argument("--debug", action="store_true", help="Enable debug logging")
 
     args = parser.parse_args()
+    args.plex_dir = fix_msys_path(args.plex_dir)
 
     if args.debug:
         set_debug(True)
@@ -632,18 +637,43 @@ def main():
         print("[SOULSEEK] Disabled (SLSK_USERNAME/SLSK_PASSWORD not set)")
 
     lock = threading.Lock()
-    stats = {"flac": 0, "mp3": 0, "soulseek": 0, "skipped": 0, "failed": 0}
+    stats = {"flac": 0, "mp3": 0, "soulseek": 0, "skipped": 0, "in_plex": 0, "failed": 0}
     issues = []
+
+    skip_map = {}
+    if args.skip_in_plex:
+        if not args.plex_host or not args.plex_dir:
+            print("[PLEX] --skip-in-plex needs Plex config (env vars or CLI args)")
+        else:
+            try:
+                from plex_dups import find_audio_files, match_tracks
+                print("[PLEX] Checking library for tracks already present...")
+                library = find_audio_files(host=args.plex_host, port=args.plex_port,
+                                           user=PLEX_USER, key=PLEX_KEY,
+                                           music_root=args.plex_dir)
+                for idx, _artist, _title, text, _raw in match_tracks(library, tracks):
+                    ext = Path(text).suffix.lower()
+                    if args.quality != "lossless" or ext == ".flac":
+                        skip_map[idx] = text
+                note = " (FLAC only)" if args.quality == "lossless" else ""
+                print(f"  {len(skip_map)}/{len(tracks)} already present{note}")
+            except Exception as e:
+                print(f"  [!] Plex pre-check unavailable: {e}")
 
     def safe_print(*a, **k):
         with lock:
             print(*a, **k)
 
+    for idx, path_text in sorted(skip_map.items()):
+        stats["in_plex"] += 1
+        t = tracks[idx - 1]
+        safe_print(f"[{idx}/{len(tracks)}] IN-PLEX {t['artist']} - {t['title']}\n            {path_text}")
+
     print(f"[DOWNLOAD] quality={args.quality}, {args.concurrent} parallel\n")
     with ThreadPoolExecutor(max_workers=args.concurrent) as executor:
         future_to_idx = {
             executor.submit(process_track, i, t, output_dir, playlist_name, opts, lock): i
-            for i, t in enumerate(tracks, 1)
+            for i, t in enumerate(tracks, 1) if i not in skip_map
         }
         for future in as_completed(future_to_idx):
             idx, status, path, reason = future.result()
@@ -658,7 +688,7 @@ def main():
 
     print("\n" + "=" * 60)
     print(f"[DONE] flac={stats['flac']} mp3={stats['mp3']} soulseek={stats['soulseek']} "
-          f"skipped={stats['skipped']} failed={stats['failed']}")
+          f"skipped={stats['skipped']} in_plex={stats['in_plex']} failed={stats['failed']}")
     for idx, artist, title, status, reason in sorted(issues):
         print(f"  #{idx:3d} {status}: {artist} - {title} [{reason}]")
 

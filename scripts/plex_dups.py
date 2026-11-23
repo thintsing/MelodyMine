@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config import PLEX_HOST, PLEX_KEY, PLEX_PORT, PLEX_USER
+from config import PLEX_HOST, PLEX_KEY, PLEX_PORT, PLEX_USER, fix_msys_path
 
 AUDIO_EXTS = (".mp3", ".flac", ".m4a", ".opus", ".wav", ".ogg", ".vorbis")
 NUMERIC_PREFIX = re.compile(r"^\d{1,3}[\.\-\s_]")
@@ -141,6 +141,7 @@ def main():
     parser.add_argument("--plex-host", default=PLEX_HOST)
     parser.add_argument("--plex-port", type=int, default=PLEX_PORT)
     args = parser.parse_args()
+    args.music_root = fix_msys_path(args.music_root)
 
     with open(args.json_file, encoding="utf-8") as f:
         tracks = json.load(f).get("tracks", [])

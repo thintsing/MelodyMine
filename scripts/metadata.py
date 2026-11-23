@@ -696,8 +696,13 @@ def verify_audio_file(filepath, min_size_kb=100, python=None):
 
     duration_s, codec = probe_audio(filepath, python)
     if duration_s is None:
-        return {"ok": True, "size_mb": round(size_mb, 1), "codec": codec,
-                "note": "ffmpeg unavailable, size check only", "path": filepath}
+        if not find_ffmpeg(python):
+            return {"ok": True, "size_mb": round(size_mb, 1), "codec": codec,
+                    "note": "ffmpeg unavailable, size check only", "path": filepath}
+        # ffmpeg exists but cannot parse the file: encrypted/DRM stream or
+        # corrupt payload that merely has an audio-looking extension.
+        return {"ok": False, "error": "unrecognized audio (ffmpeg could not parse the file)",
+                "path": filepath}
 
     mins = int(duration_s // 60)
     secs = int(duration_s % 60)

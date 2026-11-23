@@ -1727,12 +1727,13 @@ class TestProbeAudio(unittest.TestCase):
 class TestVerifyAudioFile(unittest.TestCase):
     """verify_audio_file: reports duration and codec via ffmpeg, not ffprobe."""
 
-    def _verify(self, size=5 * 1024 * 1024, probe=(267.0, "flac")):
+    def _verify(self, size=5 * 1024 * 1024, probe=(267.0, "flac"), ffmpeg="ff"):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "song.flac")
             with open(path, "wb") as f:
                 f.write(b"\0" * size)
-            with patch("metadata.probe_audio", return_value=probe) as mock_probe:
+            with patch("metadata.probe_audio", return_value=probe) as mock_probe, \
+                 patch("metadata.find_ffmpeg", return_value=ffmpeg):
                 out = metadata.verify_audio_file(path, python="py")
         return out, mock_probe.call_args_list
 
@@ -1746,8 +1747,14 @@ class TestVerifyAudioFile(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0][1], "py")
 
-    def test_unreadable_duration_still_passes_on_size(self):
-        out, _ = self._verify(probe=(None, None))
+    def test_unparseable_rejected_when_ffmpeg_available(self):
+        # Encrypted/DRM blob: ffmpeg exists but cannot parse the payload.
+        out, _ = self._verify(probe=(None, None), ffmpeg="ff")
+        self.assertFalse(out["ok"])
+        self.assertIn("unrecognized audio", out["error"])
+
+    def test_unreadable_duration_still_passes_when_ffmpeg_missing(self):
+        out, _ = self._verify(probe=(None, None), ffmpeg=None)
         self.assertTrue(out["ok"])
         self.assertNotIn("duration_str", out)
         self.assertIn("size check only", out["note"])

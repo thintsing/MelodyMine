@@ -17,6 +17,7 @@ Environment variables:
 """
 
 import os
+import re
 from pathlib import Path
 
 
@@ -31,13 +32,34 @@ def _get_env_int(name: str, default: int) -> int:
         return default
 
 
+_MSYS_POSIX = re.compile(
+    r"^[A-Za-z]:[\\/]Program Files[\\/]Git[\\/](home|etc|usr|var|mnt|tmp|opt|root)([\\/].*)?$"
+)
+
+
+def fix_msys_path(value: str) -> str:
+    """Undo Git-Bash path conversion of Linux paths.
+
+    MSYS (Git Bash) rewrites command-line ``/home/...`` values into
+    ``C:/Program Files/Git/home/...``. For paths that target a *remote* Linux
+    server this is always wrong, so strip the Windows prefix back off.
+    """
+    if not value:
+        return value
+    m = _MSYS_POSIX.match(value)
+    if not m:
+        return value
+    rest = (m.group(2) or "").replace("\\", "/")
+    return "/" + m.group(1) + rest
+
+
 # ─── Plex Configuration ──────────────────────────────────────────────────
 
 PLEX_HOST = os.environ.get("MELODYMINE_PLEX_HOST", "")
 PLEX_PORT = _get_env_int("MELODYMINE_PLEX_PORT", 22)
 PLEX_USER = os.environ.get("MELODYMINE_PLEX_USER", os.environ.get("USER", "user"))
 PLEX_KEY = os.environ.get("MELODYMINE_PLEX_KEY", "~/.ssh/id_rsa")
-PLEX_DIR = os.environ.get("MELODYMINE_PLEX_DIR", "")
+PLEX_DIR = fix_msys_path(os.environ.get("MELODYMINE_PLEX_DIR", ""))
 
 
 # ─── Output Configuration ────────────────────────────────────────────────

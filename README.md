@@ -169,7 +169,10 @@ python scripts/spotify_batch_dl.py playlist.json --quality mp3
 # 4. Add synced lyrics + upload to Plex in one step (env vars, see below)
 python scripts/spotify_batch_dl.py playlist.json --lyrics --upload-plex
 
-# 5. Custom concurrency and output directory
+# 5. Skip tracks already in the Plex library (lossless mode only skips real FLACs)
+python scripts/spotify_batch_dl.py playlist.json --skip-in-plex --upload-plex
+
+# 6. Custom concurrency and output directory
 python scripts/spotify_batch_dl.py playlist.json --concurrent 6 --output "D:\Music\Playlist"
 
 # Single tracks work directly via Kuwo/Kugou:
@@ -178,8 +181,9 @@ python scripts/music_helper.py download "A2O LITE NEON" --platform kuwo
 
 **Download behavior:**
 - **Lossless-first**: Kuwo FLAC validated by magic bytes + duration; MP3 previews are rejected, never upcast
+- **Hard integrity gate**: unrecognizable containers (DRM/encrypted payloads) and wrong-length files are deleted and reported as failures instead of being saved
 - **Confident fallback**: YouTube results are scored by title similarity — a track is reported failed rather than saved from a wrong video; `duration` in the JSON enables a post-download length check
-- **Resumable**: reruns skip tracks whose `artist - title` file already exists
+- **Resumable**: reruns skip tracks whose `artist - title` file already exists; `--skip-in-plex` also skips what the Plex library already has
 - **Soulseek**: used as the last resort when `SLSK_USERNAME`/`SLSK_PASSWORD` are set (`--no-soulseek` to disable)
 - A `_report.json` is written **next to** (not inside) the album folder
 
@@ -198,10 +202,19 @@ python scripts/plex_dups.py playlist.json --delete --include-album-context  # nu
 
 **Spotify scraping checklist** (when exporting the JSON from a browser):
 
-1. The main playlist page renders only ~30 rows initially — scroll to the bottom to load the rest
-2. `open.spotify.com/embed/playlist/...` carries track data in `__NEXT_DATA__`, but caps at **100 tracks**
-3. `get_access_token` / Web API return 403 through most proxies — DOM scraping is the reliable path
-4. Rows below the 「推荐 / Recommended」 heading are **not** part of the playlist — exclude them
+1. Paste the whole of [`scripts/spotify_scrape.js`](scripts/spotify_scrape.js) into the DevTools console on the playlist page — it scrolls to load every row, excludes the recommended section, and copies the JSON (with `duration`) to the clipboard
+2. The main playlist page renders only ~30 rows initially — the snippet handles the scrolling
+3. `open.spotify.com/embed/playlist/...` carries track data in `__NEXT_DATA__`, but caps at **100 tracks**
+4. `get_access_token` / Web API return 403 through most proxies — DOM scraping is the reliable path
+5. Rows below the 「推荐 / Recommended」 heading are **not** part of the playlist — exclude them
+
+### Doctor
+
+One command that explains why a download fails — dependencies, ffmpeg, proxy, catalogue reachability, Plex access and Soulseek credentials:
+
+```bash
+python scripts/doctor.py
+```
 
 **Plex configuration:** Set environment variables before using `--upload-plex`:
 
