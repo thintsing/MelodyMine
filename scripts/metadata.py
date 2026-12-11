@@ -475,7 +475,8 @@ def _fetch_and_save_lyrics(artist, title, album, filepath):
     Returns the .lrc path on success, None on failure. Never raises.
     """
     try:
-        data = lyrics_client.get_lyrics(artist, title, album=album)
+        duration, _codec = probe_audio(filepath)
+        data = lyrics_client.get_lyrics(artist, title, album=album, duration=duration)
         if not data:
             print("  Lyrics: not found")
             return None

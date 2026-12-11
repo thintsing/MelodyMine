@@ -193,7 +193,7 @@ class TestKuwoFallback(unittest.TestCase):
             self._result("张杰", "默 (Live)", "2"),
             self._result("张杰", "默", "3"),
         ]
-        ranked = lyrics_client._rank_kuwo_matches(results, "张杰", "默")
+        ranked = lyrics_client._rank_matches(results, "张杰", "默")
         self.assertEqual([r["music_id"] for r in ranked], ["3", "2", "1"])
 
     def test_rank_drops_unrelated_songs(self):
@@ -201,17 +201,17 @@ class TestKuwoFallback(unittest.TestCase):
             self._result("张杰", "天下", "1"),
             self._result("李琛", "窗外", "2"),
         ]
-        self.assertEqual(lyrics_client._rank_kuwo_matches(results, "谢天笑", "窗外"),
+        self.assertEqual(lyrics_client._rank_matches(results, "谢天笑", "窗外"),
                          [])
 
     def test_rank_matches_live_version_of_the_right_song(self):
         results = [self._result("张杰", "默 (歌手2017现场版)", "7")]
-        ranked = lyrics_client._rank_kuwo_matches(results, "张杰", "默")
+        ranked = lyrics_client._rank_matches(results, "张杰", "默")
         self.assertEqual([r["music_id"] for r in ranked], ["7"])
 
     def test_rank_ignores_artist_when_unknown(self):
         results = [self._result("任何人", "默", "9")]
-        self.assertEqual(len(lyrics_client._rank_kuwo_matches(results, "", "默")), 1)
+        self.assertEqual(len(lyrics_client._rank_matches(results, "", "默")), 1)
 
     @patch("kuwo_client.get_lyrics", return_value="[00:00.00]默 - 张杰")
     @patch("kuwo_client.search")
@@ -249,9 +249,10 @@ class TestKuwoFallback(unittest.TestCase):
         lyrics_client.get_lyrics("Artist", "Song")
         mock_kuwo.assert_not_called()
 
+    @patch("lyrics_client._get_lyrics_migu", return_value=None)
     @patch("lyrics_client._get_lyrics_kuwo", return_value=None)
     @patch("lyrics_client._get_lyrics_lrclib", return_value=None)
-    def test_both_sources_empty(self, mock_lrclib, mock_kuwo):
+    def test_all_sources_empty(self, mock_lrclib, mock_kuwo, mock_migu):
         self.assertIsNone(lyrics_client.get_lyrics("Artist", "Song"))
 
 
@@ -310,6 +311,137 @@ class TestSaveLrc(unittest.TestCase):
     def test_save_no_filepath(self):
         result = lyrics_client.save_lrc(None, "lyrics")
         self.assertIsNone(result)
+
+    def test_save_cleans_noise(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            audio_path = os.path.join(tmpdir, "song.mp3")
+            open(audio_path, "w").close()
+
+            lrc_path = lyrics_client.save_lrc(
+                audio_path, "\ufeff[00:01.00]第一句\r\n[00:05.00]\r\n\r\n[00:09.00]第二句\n")
+
+            with open(lrc_path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "[00:01.00]第一句\n[00:09.00]第二句")
+
+
+class TestCleanLrc(unittest.TestCase):
+
+    def test_drops_timestamp_only_and_blank_lines(self):
+        raw = "\ufeff[00:01.00]第一句\r\n[00:05.00]\r\n\r\n[00:09.00]第二句\n"
+        self.assertEqual(lyrics_client.clean_lrc(raw),
+                         "[00:01.00]第一句\n[00:09.00]第二句")
+
+    def test_strips_zero_width_characters(self):
+        self.assertEqual(lyrics_client.clean_lrc("\u200b[00:01.00]歌词\u00a0"), "[00:01.00]歌词")
+
+    def test_empty_input(self):
+        self.assertEqual(lyrics_client.clean_lrc(""), "")
+        self.assertEqual(lyrics_client.clean_lrc(None), "")
+
+
+class TestLrcDuration(unittest.TestCase):
+
+    def test_last_timestamp_wins(self):
+        self.assertEqual(lyrics_client.lrc_duration("[00:01.00]a\n[01:02.50]b"), 62.5)
+
+    def test_hour_form(self):
+        self.assertEqual(lyrics_client.lrc_duration("[01:00:00]x"), 3600)
+
+    def test_no_timestamps(self):
+        self.assertIsNone(lyrics_client.lrc_duration("plain text"))
+
+
+class TestDurationGuard(unittest.TestCase):
+    """Wrong lyrics are worse than none, so implausible candidates are dropped."""
+
+    def test_unknown_audio_length_accepts_anything(self):
+        self.assertTrue(lyrics_client._duration_matches(
+            {"synced_lyrics": "[10:00.00]x"}, None))
+
+    def test_declared_length_mismatch_rejected(self):
+        self.assertFalse(lyrics_client._duration_matches({"duration": 223}, 400))
+
+    def test_declared_length_close_enough(self):
+        self.assertTrue(lyrics_client._duration_matches({"duration": 223}, 230))
+
+    def test_lyrics_longer_than_audio_rejected(self):
+        self.assertFalse(lyrics_client._duration_matches(
+            {"synced_lyrics": "[08:00.00]x"}, 200))
+
+    def test_lyrics_far_too_short_rejected(self):
+        self.assertFalse(lyrics_client._duration_matches(
+            {"synced_lyrics": "[00:20.00]x"}, 300))
+
+    def test_plain_lyrics_cannot_be_judged(self):
+        self.assertTrue(lyrics_client._duration_matches({"plain_lyrics": "text"}, 300))
+
+    @patch("lyrics_client._get_lyrics_migu", return_value="[03:00.00]migu")
+    @patch("lyrics_client._get_lyrics_kuwo", return_value="[03:00.00]kuwo")
+    @patch("lyrics_client._get_lyrics_lrclib",
+           return_value={"synced_lyrics": "[00:10.00]x", "plain_lyrics": "", "duration": 60})
+    def test_mismatched_lrclib_falls_through(self, mock_lrclib, mock_kuwo, mock_migu):
+        result = lyrics_client.get_lyrics("Artist", "Song", duration=300)
+        self.assertEqual(result["synced_lyrics"], "[03:00.00]kuwo")
+
+    @patch("lyrics_client._get_lyrics_migu", return_value=None)
+    @patch("lyrics_client._get_lyrics_kuwo", return_value=None)
+    @patch("lyrics_client._get_lyrics_lrclib",
+           return_value={"synced_lyrics": "[00:10.00]x", "plain_lyrics": "", "duration": 60})
+    def test_mismatched_candidate_yields_nothing(self, mock_lrclib, mock_kuwo, mock_migu):
+        self.assertIsNone(lyrics_client.get_lyrics("Artist", "Song", duration=300))
+
+
+class TestMiguFallback(unittest.TestCase):
+    """Migu resolves audio only for VIP tiers, but its lyric files are public."""
+
+    @staticmethod
+    def _text_response(text):
+        resp = MagicMock()
+        resp.__enter__.return_value = resp
+        resp.read.return_value = text.encode("utf-8")
+        return resp
+
+    @patch("urllib.request.urlopen")
+    def test_migu_uses_best_match(self, mock_open):
+        payload = {"songResultData": {"result": [
+            {"name": "默(现场版伴奏)", "singers": [{"name": "张杰"}], "lyricUrl": "https://x/bad"},
+            {"name": "默", "singers": [{"name": "张杰"}], "lyricUrl": "https://x/good"},
+        ]}}
+        mock_open.side_effect = [
+            _mock_urlopen(payload),
+            self._text_response("[00:01.00]默 - 张杰"),
+        ]
+
+        self.assertEqual(lyrics_client._get_lyrics_migu("张杰", "默", 10),
+                         "[00:01.00]默 - 张杰")
+        self.assertEqual(mock_open.call_args_list[1][0][0].full_url, "https://x/good")
+
+    @patch("urllib.request.urlopen")
+    def test_migu_ignores_unrelated_results(self, mock_open):
+        mock_open.return_value = _mock_urlopen({"songResultData": {"result": [
+            {"name": "天下", "singers": [{"name": "张杰"}], "lyricUrl": "https://x/other"},
+        ]}})
+        self.assertIsNone(lyrics_client._get_lyrics_migu("张杰", "默", 10))
+
+    @patch("urllib.request.urlopen")
+    def test_migu_skips_lyrics_without_timestamps(self, mock_open):
+        payload = {"songResultData": {"result": [
+            {"name": "默", "singers": [{"name": "张杰"}], "lyricUrl": "https://x/plain"},
+        ]}}
+        mock_open.side_effect = [_mock_urlopen(payload), self._text_response("没有时间轴")]
+
+        self.assertIsNone(lyrics_client._get_lyrics_migu("张杰", "默", 10))
+
+    @patch("urllib.request.urlopen", side_effect=Exception("network error"))
+    def test_migu_network_error(self, mock_open):
+        self.assertIsNone(lyrics_client._get_lyrics_migu("张杰", "默", 10))
+
+    @patch("lyrics_client._get_lyrics_kuwo", return_value=None)
+    @patch("lyrics_client._get_lyrics_lrclib", return_value=None)
+    @patch("lyrics_client._get_lyrics_migu", return_value="[00:02.00]migu")
+    def test_migu_is_last_resort(self, mock_migu, mock_lrclib, mock_kuwo):
+        result = lyrics_client.get_lyrics("Artist", "Song")
+        self.assertEqual(result["synced_lyrics"], "[00:02.00]migu")
 
 
 if __name__ == "__main__":

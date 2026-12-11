@@ -25,7 +25,7 @@ Search, download, and tag music from **10+ platforms** — with lossless FLAC, a
 | **10+ Sources** | Bilibili, YouTube, YouTube Music, Spotify, Soulseek P2P, Kuwo, Kugou, Audius, NetEase, SoundCloud, Bandcamp |
 | **Lossless Audio** | FLAC / WAV / ALAC from Kuwo, Kugou, Soulseek, NetEase — auto-detected per source |
 | **Smart Metadata** | MusicBrainz + NetEase + iTunes multi-source lookup, cover art embedding, auto rename |
-| **Synced Lyrics** | LRCLIB + Kuwo — time-synced `.lrc` beside every track, plus `lyrics-sync` to backfill a whole library |
+| **Synced Lyrics** | LRCLIB + Kuwo + Migu — time-synced `.lrc` beside every track, rejected when the lyrics can't belong to a track that long, plus `lyrics-sync` to backfill a whole library |
 | **Whole Audiobooks** | Multi-part Bilibili uploads downloaded chapter by chapter into Audiobookshelf, tagged with album/artist/track number plus a Douban cover |
 | **Originals First** | Accompaniment, cover, live and remix editions are ranked below the studio recording |
 | **Zero Config** | Auto-detects Python runtime, installs deps, finds ffmpeg — one `setup` command |
@@ -413,7 +413,7 @@ MelodyMine/
 │   ├── netease_client.py      # NetEase Cloud Music API (stdlib only)
 │   ├── ytmusic_client.py      # YouTube Music API search (ytmusicapi)
 │   ├── soulseek_client.py     # Soulseek P2P search/download (aioslsk)
-│   ├── lyrics_client.py       # LRCLIB + Kuwo lyrics — synced + plain (stdlib only)
+│   ├── lyrics_client.py       # LRCLIB + Kuwo + Migu lyrics — synced + plain (stdlib only)
 │   ├── mbrainz_client.py      # MusicBrainz metadata lookup (stdlib only)
 │   └── cover_client.py        # Cover art downloader (stdlib only)
 ├── tests/                     # 408 unit tests (stdlib unittest + mocked HTTP)

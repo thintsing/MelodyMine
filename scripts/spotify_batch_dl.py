@@ -395,7 +395,13 @@ def fetch_lyrics(filepath, artist, title, album):
     """Save a synced .lrc sidecar when available; silent no-op otherwise."""
     try:
         import lyrics_client
-        found = lyrics_client.get_lyrics(artist, title, album)
+        duration = None
+        if MUTAGEN_AVAILABLE:
+            try:
+                duration = MutagenFile(filepath).info.length
+            except Exception:
+                duration = None
+        found = lyrics_client.get_lyrics(artist, title, album, duration=duration)
         if found:
             lyrics_client.save_lrc(str(filepath),
                                    found.get("synced_lyrics"),

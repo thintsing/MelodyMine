@@ -1232,7 +1232,8 @@ def cmd_lyrics_sync(directory, overwrite=False, dry_run=False, json_output=False
             continue
 
         try:
-            data = lyrics_client.get_lyrics(artist, title) or {}
+            duration, _codec = probe_audio(path, sys.executable)
+            data = lyrics_client.get_lyrics(artist, title, duration=duration) or {}
         except Exception as e:
             stats["failed"] += 1
             print(f"  [{i}/{len(files)}] {name} — lookup failed: {e}")

@@ -65,6 +65,8 @@ python scripts/music_helper.py lyrics-sync "/path/to/music" --dry-run
 python scripts/music_helper.py lyrics-sync "/path/to/music" --overwrite --json
 ```
 
+Lyrics come from LRCLIB, then Kuwo, then Migu (Migu's audio is VIP-gated but its `.lrc` files are public). A candidate whose length can't belong to the track is dropped rather than written, so a wrong lyric is never saved in place of none.
+
 ## Spotify Playlist JSON (blocked-API workflow)
 
 Spotify APIs are unreachable from mainland China. Export the track list via a browser and feed it to the batch downloader:
