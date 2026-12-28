@@ -5,6 +5,7 @@ Uses mocked HTTP responses so tests are fast and deterministic.
 Run with:  python -m unittest tests.test_new_clients -v
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -424,6 +425,99 @@ class TestKugouDownloadUrl(unittest.TestCase):
     def test_missing_hash_returns_none(self):
         self.assertIsNone(kugou_client.get_download_url(""))
         self.assertIsNone(kugou_client.get_download_url(None))
+
+
+class TestKuwoOfficialSignedUrl(unittest.TestCase):
+    """mobi.s signed endpoint is tried first, before third-party aggregators."""
+
+    FLAC = {"code": 200, "data": {"format": "flac", "bitrate": 2000,
+                                  "url": "http://car-er.kuwo.cn/a.flac"}}
+
+    @patch("urllib.request.urlopen")
+    def test_signed_flac_beats_aggregators(self, mock_open):
+        mock_open.return_value = _mock_urlopen(self.FLAC)
+        with patch.object(kuwo_client, "_FALLBACK_APIS", [MagicMock()]):
+            url = kuwo_client.get_download_url("123", quality="lossless")
+        self.assertEqual(url, "http://car-er.kuwo.cn/a.flac")
+        req = mock_open.call_args[0][0]
+        self.assertIn("convert_url_with_sign", req.full_url)
+        self.assertIn("br=2000kflac", req.full_url)
+        self.assertIn("rid=123", req.full_url)
+        # first source is the HD client that serves full VIP tracks
+        self.assertIn("kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk", req.full_url)
+        ua = {k.lower(): v for k, v in req.headers.items()}.get("user-agent")
+        self.assertEqual(ua, "okhttp/3.10.0")
+
+    @patch("urllib.request.urlopen")
+    def test_encrypted_mflac_is_skipped(self, mock_open):
+        payload = {"code": 200, "data": {"format": "mflac", "bitrate": 20501,
+                                         "url": "http://car.kuwo.cn/b.mflac"}}
+        mock_open.return_value = _mock_urlopen(payload)
+        with patch.object(kuwo_client, "_FALLBACK_APIS", []):
+            self.assertIsNone(kuwo_client.get_download_url("123", quality="lossless"))
+
+    @patch("urllib.request.urlopen")
+    def test_preview_clip_is_skipped(self, mock_open):
+        payload = {"code": 200, "data": {"format": "flac", "bitrate": 1,
+                                         "url": "http://car.kuwo.cn/c.flac"}}
+        mock_open.return_value = _mock_urlopen(payload)
+        with patch.object(kuwo_client, "_FALLBACK_APIS", []):
+            self.assertIsNone(kuwo_client.get_download_url("123", quality="lossless"))
+
+    @patch("urllib.request.urlopen")
+    def test_lossless_request_rejects_mp3_downgrade(self, mock_open):
+        payload = {"code": 200, "data": {"format": "mp3", "bitrate": 128,
+                                         "url": "http://car.kuwo.cn/d.mp3"}}
+        mock_open.return_value = _mock_urlopen(payload)
+        with patch.object(kuwo_client, "_FALLBACK_APIS", []):
+            self.assertIsNone(kuwo_client.get_download_url("123", quality="lossless"))
+
+    @patch("urllib.request.urlopen")
+    def test_exhigh_accepts_mp3_and_asks_for_320k(self, mock_open):
+        payload = {"code": 200, "data": {"format": "mp3", "bitrate": 320,
+                                         "url": "http://car.kuwo.cn/e.mp3"}}
+        mock_open.return_value = _mock_urlopen(payload)
+        url = kuwo_client.get_download_url("123", quality="exhigh")
+        self.assertEqual(url, "http://car.kuwo.cn/e.mp3")
+        self.assertIn("br=320kmp3", mock_open.call_args[0][0].full_url)
+
+
+class TestKugouTrackerAndTiers(unittest.TestCase):
+
+    @patch("urllib.request.urlopen")
+    def test_tracker_keeps_hash_case_for_key(self, mock_open):
+        mock_open.return_value = _mock_urlopen({"url": "https://tracker.kugou.cn/a.mp3"})
+        with patch.object(kugou_client, "_FALLBACK_APIS", []):
+            url = kugou_client.get_download_url("ABCDEF1234")
+        self.assertEqual(url, "https://tracker.kugou.cn/a.mp3")
+        sent = mock_open.call_args[0][0].full_url
+        self.assertIn("hash=ABCDEF1234", sent)
+        key = hashlib.md5(b"ABCDEF1234kgcloudv2").hexdigest()
+        self.assertIn(f"key={key}", sent)
+
+    @patch("urllib.request.urlopen")
+    def test_tracker_reads_mp3_url_array(self, mock_open):
+        mock_open.return_value = _mock_urlopen(
+            {"mp3Url": ["https://cdn.kugou.cn/n.flac", "https://backup.kg/x.flac"]})
+        self.assertEqual(kugou_client._tracker_url("HASH"),
+                         "https://cdn.kugou.cn/n.flac")
+
+    @patch("urllib.request.urlopen")
+    def test_tracker_paid_track_returns_none(self, mock_open):
+        mock_open.return_value = _mock_urlopen({"status": 2, "error": "paid"})
+        self.assertIsNone(kugou_client._tracker_url("HASH"))
+
+    @patch("urllib.request.urlopen")
+    def test_search_exposes_sq_and_hq_hashes(self, mock_open):
+        api_response = {"data": {"lists": [{
+            "hash": "H128", "SQFileHash": "HSQ", "HQFileHash": "HHQ",
+            "songname": "秋酿", "singername": "房东的猫", "duration": 226,
+        }]}}
+        mock_open.return_value = _mock_urlopen(api_response)
+        r = kugou_client.search("秋酿")[0]
+        self.assertEqual(r["hash"], "H128")
+        self.assertEqual(r["sq_hash"], "HSQ")
+        self.assertEqual(r["hq_hash"], "HHQ")
 
 
 if __name__ == "__main__":

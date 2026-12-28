@@ -104,11 +104,17 @@ def search(query, limit=10, timeout=10):
 
         pic = song.get("cover_url") or ""
 
+        # Higher tiers carry their own hashes; the plain hash is 128k MP3.
+        sq_hash = song.get("SQFileHash") or song.get("sqhash") or ""
+        hq_hash = song.get("HQFileHash") or song.get("320hash") or ""
+
         results.append({
             "title": title,
             "artist": artist,
             "album": album,
             "hash": song_hash,
+            "sq_hash": sq_hash,
+            "hq_hash": hq_hash,
             "duration": int(duration),
             "pic_url": pic,
         })
@@ -116,10 +122,14 @@ def search(query, limit=10, timeout=10):
 
 
 def _tracker_url(song_hash, timeout=10):
-    """Fallback: use Kugou's tracker CDN with MD5 key (no signature needed)."""
+    """Fallback: use Kugou's tracker CDN with MD5 key (no signature needed).
+
+    The CDN derives its key from the hash as-is — hashes are case-sensitive,
+    so lowercasing one produces "Bad key". The URL arrives in ``mp3Url``.
+    """
     key = hashlib.md5((song_hash + _TRACKER_KEY_SALT).encode()).hexdigest()
     params = {
-        "hash": song_hash.lower(),
+        "hash": song_hash,
         "key": key,
         "behavior": "download",
         "pid": 1,
@@ -128,13 +138,18 @@ def _tracker_url(song_hash, timeout=10):
         "cdnBackup": 1,
     }
     body = _get_json(_TRACKER_URL, params, timeout)
-    if body:
-        url = body.get("url")
-        if url:
-            return url
-        urls = body.get("urls") or []
-        if urls:
-            return urls[0] if isinstance(urls[0], str) else (urls[0].get("url") if isinstance(urls[0], dict) else None)
+    if not isinstance(body, dict):
+        return None
+    for field in ("url", "mp3Url", "urls"):
+        value = body.get(field)
+        if isinstance(value, str) and value.startswith("http"):
+            return value
+        if isinstance(value, list) and value:
+            first = value[0]
+            if isinstance(first, str) and first.startswith("http"):
+                return first
+            if isinstance(first, dict) and first.get("url"):
+                return first["url"]
     return None
 
 

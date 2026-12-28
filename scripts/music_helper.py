@@ -1632,7 +1632,7 @@ def _download_kugou(
     if failure:
         return failure
 
-    song_hash = item["hash"]
+    song_hash = item.get("sq_hash") or item.get("hq_hash") or item["hash"]
     print("[2/3] Resolving download URL...")
     audio_url = kugou_client.get_download_url(song_hash)
     if not audio_url:

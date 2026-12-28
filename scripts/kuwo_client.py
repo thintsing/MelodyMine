@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Kuwo Music (酷我音乐) API client — search + download URL, stdlib only.
 
-Uses third-party fallback endpoints for download URL resolution to avoid
-the DES encryption required by the official mobi.kuwo.cn API.
+Download URLs resolve through Kuwo's own signed web endpoint first; third-party
+aggregators remain only as a fallback for whatever the official endpoint
+refuses.
 """
 
 import json
@@ -40,6 +41,61 @@ _QUALITY_LEVELS = ["lossless", "exhigh", "standard"]
 # for licensed/VIP tracks it returns an ~11s preview instead of the song.
 # Callers must check the duration of what they actually got.
 _ANTISERVER_URL = "http://antiserver.kuwo.cn/anti.s"
+
+# Official signed web resolver — no third-party aggregator in the path. The
+# client "source" matters: most clients only serve a 6-second preview for VIP
+# tracks, while the HD tablet client returns the full song.
+_SIGNED_URL = "http://nmobi.kuwo.cn/mobi.s?f=web&type=convert_url_with_sign"
+_SIGNED_SOURCES = (
+    "kwplayerhd_ar_4.3.0.8_tianbao_T1A_qirui.apk",
+    "kwplayercar_ar_6.0.0.9_B_jiakong_vh.apk",
+    "kwplayercar_ar_6.0.1.0_apk_keluze.apk",
+    "kwplayer_ar_4.4.2.7_B_nuoweida_vh.apk",
+)
+# Chrome's UA makes mobi.s answer 200 with an empty body.
+_SIGNED_UA = "okhttp/3.10.0"
+_SIGNED_BR = {"lossless": "2000kflac", "exhigh": "320kmp3", "standard": "128kmp3"}
+# mflac/mgg are encrypted containers the player cannot open — reject them.
+_PLAYABLE_FORMATS = {"mp3", "flac", "m4a", "ogg", "wav", "ape"}
+
+
+def _signed_url(music_id, quality="lossless", timeout=10):
+    """Resolve through Kuwo's own signed endpoint; None when nothing usable.
+
+    Only plain playable formats pass: a lossless request rejects downgrades
+    (mp3/aac) and encrypted tiers (mflac), and preview clips (bitrate=1) are
+    dropped so the caller falls back instead of saving a 6-second prompt tone.
+    """
+    want_flac = quality == "lossless"
+    br = _SIGNED_BR.get(quality, "320kmp3")
+    for source in _SIGNED_SOURCES:
+        url = (f"{_SIGNED_URL}&br={br}&rid={music_id}"
+               f"&source={source}&user=0")
+        req = urllib.request.Request(url)
+        req.add_header("User-Agent", _SIGNED_UA)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = json.loads(resp.read().decode("utf-8", "replace"))
+        except Exception:
+            continue
+        if not isinstance(body, dict) or body.get("code") != 200:
+            continue
+        data = body.get("data") or {}
+        link = str(data.get("url") or "")
+        fmt = str(data.get("format") or "").lower()
+        if not link.startswith("http") or fmt not in _PLAYABLE_FORMATS:
+            continue
+        if want_flac and fmt != "flac":
+            continue
+        try:
+            if int(data.get("bitrate") or 0) <= 1:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if want_flac and not urllib.parse.urlparse(link).path.lower().endswith(".flac"):
+            continue
+        return link
+    return None
 
 
 def _get_text(url, params, timeout=10):
@@ -139,13 +195,17 @@ def search(query, limit=10, timeout=10):
 def get_download_url(music_id, quality="lossless", timeout=10):
     """Resolve a downloadable audio URL for a Kuwo song.
 
-    Tries multiple third-party fallback APIs in order, then Kuwo's own
-    antiserver endpoint.
+    Tries Kuwo's official signed endpoint first, then third-party fallback
+    APIs, then Kuwo's antiserver endpoint.
     *quality*: one of 'lossless' (FLAC), 'exhigh' (high-bitrate MP3), 'standard' (MP3).
     Returns the URL string, or None on failure.
     """
     if not music_id:
         return None
+
+    url = _signed_url(music_id, quality, timeout)
+    if url:
+        return url
 
     levels = [quality] if quality in _QUALITY_LEVELS else _QUALITY_LEVELS
 

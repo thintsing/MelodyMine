@@ -1336,6 +1336,18 @@ class TestDownloadKugou(unittest.TestCase):
         self.assertFalse(out["ok"])
         self.assertIn("network down", out["error"])
 
+    def test_prefers_sq_hash_over_plain_hash(self):
+        result = dict(self.RESULT, sq_hash="SQHASH", hq_hash="HQHASH")
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("music_helper.kugou_client.search", return_value=[result]), \
+                 patch("music_helper.kugou_client.get_download_url", return_value=None) as mock_url, \
+                 patch("urllib.request.urlopen", side_effect=Exception("network down")):
+                music_helper._download_kugou(
+                    "python", "稻香", tmp, "flac", None, None, 1, False,
+                    True, None, [], None, None, False,
+                )
+        mock_url.assert_called_once_with("SQHASH")
+
 
 class TestDownloadAudius(unittest.TestCase):
     """_download_audius failure paths (no network), plus CLI registration."""
