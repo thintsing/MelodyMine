@@ -1349,6 +1349,42 @@ class TestDownloadKugou(unittest.TestCase):
         mock_url.assert_called_once_with("SQHASH")
 
 
+class TestDownloadNetease(unittest.TestCase):
+    """_download_netease failure paths (no network)."""
+
+    RESULT = {"id": "185809", "title": "稻香", "artist": "周杰伦",
+              "album": "魔杰座", "duration": 223, "pic_url": ""}
+
+    @staticmethod
+    def _call(results, resolved=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("music_helper.netease_client.search", return_value=results), \
+                 patch("music_helper.netease_client.get_download_url", return_value=resolved), \
+                 patch("urllib.request.urlopen") as mock_open:
+                mock_open.side_effect = Exception("network down")
+                return music_helper._download_netease(
+                    "python", "稻香", tmp, "flac", None, None, 1, False,
+                    True, None, [], None, None, False,
+                )
+
+    def test_no_search_results(self):
+        out = self._call([])
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["platform"], "netease")
+        self.assertIn("no results", out["error"])
+
+    def test_unresolvable_download_url(self):
+        out = self._call([self.RESULT], resolved=None)
+        self.assertFalse(out["ok"])
+        self.assertIn("URL resolution failed", out["error"])
+
+    def test_download_failure_reported(self):
+        out = self._call([self.RESULT], resolved={
+            "url": "http://m701.music.126.net/a.flac", "level": "jyeffect", "size": ""})
+        self.assertFalse(out["ok"])
+        self.assertIn("network down", out["error"])
+
+
 class TestDownloadAudius(unittest.TestCase):
     """_download_audius failure paths (no network), plus CLI registration."""
 
@@ -1402,7 +1438,7 @@ class TestCjkCatalogueTier(unittest.TestCase):
     """Auto mode tries the direct CJK catalogues before the video chain."""
 
     @staticmethod
-    def _run(kugou_ok, kuwo_ok):
+    def _run(kugou_ok, kuwo_ok, netease_ok=False):
         calls = []
 
         def handler_for(name, ok):
@@ -1417,6 +1453,7 @@ class TestCjkCatalogueTier(unittest.TestCase):
         with patch.dict(music_helper._PLATFORM_HANDLERS, {
             "kugou": handler_for("kugou", kugou_ok),
             "kuwo": handler_for("kuwo", kuwo_ok),
+            "netease": handler_for("netease", netease_ok),
         }):
             out = music_helper._download_via_cjk_catalogue(
                 "py", "稻香", tempfile.gettempdir(), "flac", None, 1,
@@ -1435,10 +1472,16 @@ class TestCjkCatalogueTier(unittest.TestCase):
         self.assertEqual(out["platform"], "kuwo")
         self.assertEqual(calls, ["kugou", "kuwo"])
 
+    def test_falls_through_to_netease(self):
+        out, calls = self._run(False, False, netease_ok=True)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["platform"], "netease")
+        self.assertEqual(calls, ["kugou", "kuwo", "netease"])
+
     def test_all_failing_returns_none_so_the_chain_continues(self):
         out, calls = self._run(False, False)
         self.assertIsNone(out)
-        self.assertEqual(calls, ["kugou", "kuwo"])
+        self.assertEqual(calls, ["kugou", "kuwo", "netease"])
 
 
 class TestAutoSearchMirrorsAutoDownload(unittest.TestCase):

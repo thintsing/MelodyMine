@@ -169,6 +169,7 @@ def _emit_json(payload):
 _DIRECT_API_ENGINES = {
     "kuwo": ("kuwo-api-direct", "get_download_url()", "resolve CDN URL"),
     "kugou": ("kugou-api-direct", "get_download_url()", "resolve CDN URL"),
+    "netease": ("netease-jfjt", "get_download_url()", "resolve jfjt URL"),
     "audius": ("audius-api-direct", "get_stream_url()", "resolve stream URL"),
 }
 
@@ -985,7 +986,7 @@ def _version_tag(title):
 
 # Direct-API catalogues share one result shape (artist/title/duration) and one
 # ranking pass; only the field holding their per-track identifier differs.
-_CATALOG_ID_KEY = {"kuwo": "music_id", "kugou": "hash", "audius": "track_id"}
+_CATALOG_ID_KEY = {"kuwo": "music_id", "kugou": "hash", "netease": "id", "audius": "track_id"}
 
 
 def _print_search_results(platform, results, error=None):
@@ -1084,6 +1085,8 @@ def cmd_search(query, platform="auto", limit=5, proxy=None, json_output=False):
         results = rank_search_results(kuwo_client.search(query, limit=limit), query)
     elif platform == "kugou":
         results = rank_search_results(kugou_client.search(query, limit=limit), query)
+    elif platform == "netease":
+        results = rank_search_results(netease_client.search(query, limit=limit), query)
     elif platform == "audius":
         results = rank_search_results(audius_client.search(query, limit=limit), query)
     else:
@@ -1550,6 +1553,13 @@ def _kuwo_quality_for_fmt(fmt):
     return "lossless"
 
 
+def _netease_quality_for_fmt(fmt):
+    """Map output format to the best NetEase (jfjt) quality level."""
+    if fmt in ("mp3", "m4a", "opus", "vorbis"):
+        return "exhigh"
+    return "jymaster"
+
+
 def _catalogue_failure(platform, query, error):
     """Uniform failure result for the direct-API catalogues."""
     return {"ok": False, "platform": platform, "query": query, "error": error}
@@ -1646,6 +1656,36 @@ def _download_kugou(
         item["title"], item.get("duration", 0),
         embed_thumbnail, no_metadata, fetch_lyrics,
         headers={"User-Agent": kugou_client.UA, "Referer": "https://www.kugou.com/"},
+    )
+
+
+def _download_netease(
+    py, query, output, fmt, proxy, bitrate, index, embed_thumbnail,
+    no_metadata, cookies, before, slsk_user, slsk_pass, quick,
+    fetch_lyrics=True,
+):
+    """NetEase pipeline: search → jfjt resolver → direct download → metadata."""
+    item, failure = _search_catalogue("netease", "NetEase (网易云音乐)", netease_client.search,
+                                      "id", query, index, fmt, output)
+    if failure:
+        return failure
+
+    song_id = item["id"]
+    level = _netease_quality_for_fmt(fmt)
+    print(f"[2/3] Resolving download URL (level={level})...")
+    resolved = netease_client.get_download_url(song_id, level=level)
+    if not resolved:
+        print("  Failed to resolve download URL.")
+        return _catalogue_failure("netease", query, "NetEase download URL resolution failed")
+    audio_url = resolved["url"]
+    debug_log(f"netease url resolved (level={resolved.get('level')}): {audio_url[:80]}...")
+
+    return _download_and_tag(
+        "netease", "netease-jfjt", query, output, fmt, bitrate, py,
+        audio_url, f"_netease_raw_{song_id}", item.get("artist"),
+        item["title"], item.get("duration", 0),
+        embed_thumbnail, no_metadata, fetch_lyrics,
+        headers={"User-Agent": netease_client.UA, "Referer": "https://music.163.com/"},
     )
 
 
@@ -1774,15 +1814,16 @@ _PLATFORM_HANDLERS = {
     "youtube": _download_youtube,
     "kuwo": _download_kuwo,
     "kugou": _download_kugou,
+    "netease": _download_netease,
     "audius": _download_audius,
     "ytmusic": "ytmusic",   # handled inline (has its own before_snapshot)
     "soulseek": "soulseek",  # handled inline (no fallback)
 }
 
 # Chinese queries in auto mode try these before the video-platform chain.
-# Kugou first: it carries native FLAC, while Kuwo's last-resort resolver is
-# MP3-only and hands back an ~11s preview for licensed tracks.
-_CJK_CATALOGUES = ("kugou", "kuwo")
+# Kugou first: it carries native FLAC, then Kuwo (official signed resolver),
+# then NetEase via the jfjt resolver, which reaches its FLAC tier as well.
+_CJK_CATALOGUES = ("kugou", "kuwo", "netease")
 
 
 def _download_via_cjk_catalogue(
@@ -2474,7 +2515,7 @@ Examples:
 
     p_search = sub.add_parser("search", help="Search for songs (no download)")
     p_search.add_argument("query", help="Search query")
-    p_search.add_argument("--platform", default="auto", choices=["auto", "bilibili", "youtube", "ytmusic", "soulseek", "kuwo", "kugou", "audius"])
+    p_search.add_argument("--platform", default="auto", choices=["auto", "bilibili", "youtube", "ytmusic", "soulseek", "kuwo", "kugou", "netease", "audius"])
     p_search.add_argument("--limit", type=int, default=5)
     p_search.add_argument("--proxy", default=None)
     p_search.add_argument("--json", action="store_true",
@@ -2507,7 +2548,7 @@ Examples:
 
     p_dl = sub.add_parser("download", help="Download a song")
     p_dl.add_argument("query", help="Song name, artist, Spotify URL, or search query")
-    p_dl.add_argument("--platform", default="auto", choices=["auto", "bilibili", "youtube", "ytmusic", "soulseek", "kuwo", "kugou", "audius"])
+    p_dl.add_argument("--platform", default="auto", choices=["auto", "bilibili", "youtube", "ytmusic", "soulseek", "kuwo", "kugou", "netease", "audius"])
     p_dl.add_argument("--format", default="auto",
                       choices=["auto", "mp3", "flac", "m4a", "opus", "wav", "vorbis"],
                       help="Output format. 'auto' probes the source: flac if lossless, else mp3 320K")

@@ -195,6 +195,7 @@ class TestNeteaseClient(unittest.TestCase):
             "result": {
                 "songs": [
                     {
+                        "id": 185809,
                         "name": "稻香",
                         "artists": [{"name": "周杰伦"}],
                         "album": {"name": "魔杰座", "picUrl": "https://p2.music.126.net/cover.jpg"},
@@ -209,6 +210,9 @@ class TestNeteaseClient(unittest.TestCase):
         self.assertEqual(results[0]["title"], "稻香")
         self.assertEqual(results[0]["artist"], "周杰伦")
         self.assertEqual(results[0]["album"], "魔杰座")
+        self.assertEqual(results[0]["id"], 185809)
+        # milliseconds from the API are normalised to seconds
+        self.assertEqual(results[0]["duration"], 234)
 
     @patch("urllib.request.urlopen")
     def test_search_empty(self, mock_urlopen):
@@ -254,6 +258,54 @@ class TestNeteaseClient(unittest.TestCase):
         mock_urlopen.side_effect = OSError("timeout")
         result = netease_client.detail("185809")
         self.assertIsNone(result)
+
+    @patch("urllib.request.urlopen")
+    def test_get_download_url_parses_jfjt_response(self, mock_urlopen):
+        resp_data = {
+            "status": 200,
+            "data": {"url": "http://m801.music.126.net/a.flac?vuutv=x",
+                     "level": "jyeffect", "size": "75.62MB"},
+        }
+        mock_urlopen.return_value = _mock_urlopen(json_data=resp_data)
+        got = netease_client.get_download_url("30635613")
+        self.assertEqual(got["url"], "http://m801.music.126.net/a.flac?vuutv=x")
+        self.assertEqual(got["level"], "jyeffect")
+        sent = mock_urlopen.call_args[0][0]
+        self.assertEqual(sent.full_url, "https://dm.jfjt.cc/Song_V1")
+        self.assertIn("Referer", sent.headers)
+
+    @patch("urllib.request.urlopen")
+    def test_get_download_url_error_status_returns_none(self, mock_urlopen):
+        mock_urlopen.return_value = _mock_urlopen(json_data={"status": 403, "data": {}})
+        self.assertIsNone(netease_client.get_download_url("30635613"))
+
+    @patch("urllib.request.urlopen")
+    def test_get_download_url_empty_url_returns_none(self, mock_urlopen):
+        mock_urlopen.return_value = _mock_urlopen(
+            json_data={"status": 200, "data": {"url": "", "level": "exhigh"}})
+        self.assertIsNone(netease_client.get_download_url("30635613"))
+
+    def test_get_download_url_missing_id_returns_none(self):
+        self.assertIsNone(netease_client.get_download_url(""))
+        self.assertIsNone(netease_client.get_download_url(None))
+
+    @patch("netease_client.search")
+    def test_find_song_prefers_matching_artist_title_and_length(self, mock_search):
+        mock_search.return_value = [
+            {"id": 1, "title": "秋酿 (伴奏)", "artist": "房东的猫", "album": "", "duration": 226},
+            {"id": 2, "title": "秋酿", "artist": "某人", "album": "", "duration": 226},
+            {"id": 3, "title": "秋酿", "artist": "房东的猫", "album": "", "duration": 50},
+            {"id": 4, "title": "秋酿", "artist": "房东的猫", "album": "", "duration": 227},
+        ]
+        item = netease_client.find_song("房东的猫", "秋酿", duration=226)
+        self.assertEqual(item["id"], 4)
+
+    @patch("netease_client.search", return_value=[])
+    def test_find_song_no_results(self, mock_search):
+        self.assertIsNone(netease_client.find_song("房东的猫", "秋酿"))
+
+    def test_find_song_no_title(self):
+        self.assertIsNone(netease_client.find_song("Artist", ""))
 
 
 class TestMbrainzClient(unittest.TestCase):

@@ -119,5 +119,43 @@ class TestTagWriter(unittest.TestCase):
             self.assertEqual(audio["tracknumber"], ["9"])
 
 
+class TestNeteaseFlacFallback(unittest.TestCase):
+    """NetEase's FLAC tier via jfjt, tried after Kuwo and before YouTube."""
+
+    def test_not_on_netease(self):
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(sb.netease_client, "find_song", return_value=None):
+            ok, reason = sb.try_netease_flac("A", "T", Path(td) / "x.flac")
+        self.assertFalse(ok)
+        self.assertEqual(reason, "not-on-netease")
+
+    def test_rejects_non_flac_body(self):
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "x.flac"
+            with mock.patch.object(sb.netease_client, "find_song",
+                                   return_value={"id": "1", "duration": 0, "pic_url": ""}), \
+                 mock.patch.object(sb.netease_client, "get_download_url",
+                                   return_value={"url": "http://x/a.mp3", "level": "exhigh", "size": ""}), \
+                 mock.patch.object(sb, "_fetch_url", return_value=b"ID3" + b"\x00" * 100):
+                ok, reason = sb.try_netease_flac("A", "T", dest)
+            self.assertFalse(ok)
+            self.assertIn("not-flac", reason)
+            self.assertFalse(dest.exists())
+
+    def test_accepts_flac(self):
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "x.flac"
+            with mock.patch.object(sb.netease_client, "find_song",
+                                   return_value={"id": "1", "duration": 0, "pic_url": ""}), \
+                 mock.patch.object(sb.netease_client, "get_download_url",
+                                   return_value={"url": "http://x/a.flac", "level": "jyeffect", "size": ""}), \
+                 mock.patch.object(sb, "_fetch_url", return_value=b"fLaC" + b"\x00" * 128), \
+                 mock.patch.object(sb, "embed_cover", return_value=True):
+                ok, reason = sb.try_netease_flac("A", "T", dest)
+            self.assertTrue(ok)
+            self.assertEqual(reason, "flac")
+            self.assertTrue(dest.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

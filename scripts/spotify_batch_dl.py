@@ -47,6 +47,7 @@ SCRIPT_DIR = Path(__file__).parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import kuwo_client
+import netease_client
 from config import (
     PLEX_DIR,
     PLEX_HOST,
@@ -297,6 +298,50 @@ def download_flac(item, dest, timeout=180):
     return True, "flac"
 
 
+# ─── NetEase lossless fallback (jfjt resolver) ──────────────────────────
+
+
+def try_netease_flac(artist, title, dest, duration=None, timeout=180):
+    """Fetch the NetEase FLAC tier via the jfjt resolver; (ok, reason).
+
+    The resolver downgrades by itself on tracks without a lossless master,
+    so a non-FLAC body is rejected rather than saved under a .flac name.
+    """
+    item = netease_client.find_song(artist, title, duration=duration or 0)
+    if not item:
+        return False, "not-on-netease"
+    resolved = netease_client.get_download_url(item["id"], level="jymaster")
+    if not resolved:
+        return False, "netease-no-url"
+
+    part = dest.with_suffix(".part")
+    try:
+        data = _fetch_url(resolved["url"], headers={
+            "User-Agent": netease_client.UA, "Referer": "https://music.163.com/"}, timeout=timeout)
+    except Exception as e:
+        part.unlink(missing_ok=True)
+        return False, f"net-fetch-failed: {e}"
+    part.write_bytes(data)
+
+    if data[:4] != b"fLaC":
+        part.unlink(missing_ok=True)
+        return False, f"netease-not-flac (level={resolved.get('level') or '?'})"
+
+    expected = duration or item.get("duration") or 0
+    if expected and MUTAGEN_AVAILABLE:
+        try:
+            actual = MutagenFile(part).info.length
+            if abs(actual - expected) > 15:
+                part.unlink(missing_ok=True)
+                return False, f"net-duration-mismatch: {actual:.0f}s vs {expected}s"
+        except Exception:
+            pass
+
+    part.replace(dest)
+    embed_cover(dest, item.get("pic_url"))
+    return True, "flac"
+
+
 # ─── Soulseek fallback ───────────────────────────────────────────────────
 
 
@@ -518,6 +563,12 @@ def process_track(idx, track, output_dir, album, opts, io):
             reasons.append(reason)
         else:
             reasons.append("not-on-kuwo")
+
+        dest = output_dir / f"{stem}.flac"
+        ok, reason = try_netease_flac(artist, title, dest, track.get("duration"))
+        if ok:
+            return finish(dest, "flac")
+        reasons.append(reason)
 
     candidates = search_youtube_candidates(artist, title, opts.python_exe, opts.proxy)
     best = pick_youtube_candidate(candidates, artist, title)
